@@ -25,8 +25,8 @@ function dzisiaj() { return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe
 function nrDnia(d = dzisiaj()) { return Math.round((Date.parse(d) - Date.parse(START)) / 864e5) + 1; }
 function dataNr(nr) { return new Date(Date.parse(START) + (nr - 1) * 864e5).toISOString().slice(0, 10); }
 function los(seed) { return () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; }; }
-function kolejnosc(cykl) {
-  const r = los(7919 * (cykl + 1)), a = pytania.map((_, i) => i);
+function kolejnosc(cykl, L = pytania.length, etap = 0) {
+  const r = los(7919 * (cykl + 1) + 104729 * etap), a = [...Array(L).keys()];
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
   return a;
 }
@@ -41,6 +41,10 @@ const PRZYPIETE = []; for (let nr = 1; nr <= PRZYPIETE_DNI; nr++) for (let k = 0
 // cykl 0: pytania jeszcze niegrane, partia po partii (każda partia tasowana osobno), potem kolejne cykle po całej puli.
 // Nowe pytania dopisuj na KOŃCU pytania.js i dodaj tu rozmiar puli po partii – dni już ustalone się nie zmienią.
 const PARTIE = [92, 148];
+const BAZA = PARTIE[PARTIE.length - 1];
+// Partie dopisane po rozpoczęciu powtórek: od dnia `od` lecą nowe pytania (do rozmiaru puli `do`), potem powtórki z całej puli.
+// Dni przed `od` zostają bez zmian. Kolejną partię dopisz na KOŃCU pytania.js i dodaj tu wpis z datą jutra lub późniejszą.
+const DOPISKI = [{ od: '2026-12-10', do: 248 }];
 function tasuj(od, ile, seed) {
   const r = los(seed), a = Array.from({ length: ile }, (_, i) => od + i);
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
@@ -48,19 +52,31 @@ function tasuj(od, ile, seed) {
 }
 const RESZTA = (() => { const uzyte = new Set(PRZYPIETE), a = tasuj(0, PARTIE[0], 7919).filter(i => !uzyte.has(i));
   for (let k = 1; k < PARTIE.length; k++) a.push(...tasuj(PARTIE[k - 1], Math.min(PARTIE[k], pytania.length) - PARTIE[k - 1], 7919 * (k + 100)));
-  if (pytania.length > PARTIE[PARTIE.length - 1]) a.push(...tasuj(PARTIE[PARTIE.length - 1], pytania.length - PARTIE[PARTIE.length - 1], 31337));
+  if (!DOPISKI.length && pytania.length > BAZA) a.push(...tasuj(BAZA, pytania.length - BAZA, 31337));
   return a; })();
+const ETAPY = DOPISKI.map((e, i) => { const p = i ? DOPISKI[i - 1].do : BAZA, d = Math.min(e.do, pytania.length);
+  return { n0: nrDnia(e.od), L: d, nowe: d > p ? tasuj(p, d - p, 4241 * (i + 1)) : [] }; });
 function pytaniaDnia(nr) {
   if (nr <= PRZYPIETE_DNI) return PRZYPIETE.slice((nr - 1) * NA_DZIEN, nr * NA_DZIEN);
-  const L = pytania.length, out = [];
+  for (let i = ETAPY.length - 1; i >= 0; i--) {
+    const e = ETAPY[i]; if (nr < e.n0) continue;
+    const out = [];
+    for (let k = 0; k < NA_DZIEN; k++) {
+      let g = (nr - e.n0) * NA_DZIEN + k;
+      if (g < e.nowe.length) { out.push(e.nowe[g]); continue; }
+      g -= e.nowe.length; out.push(kolejnosc(1 + Math.floor(g / e.L), e.L, i + 1)[g % e.L]);
+    }
+    return out;
+  }
+  const L = Math.min(BAZA, pytania.length), out = [];
   for (let k = 0; k < NA_DZIEN; k++) {
     let g = (nr - 1 - PRZYPIETE_DNI) * NA_DZIEN + k;
     if (g < RESZTA.length) { out.push(RESZTA[g]); continue; }
-    g -= RESZTA.length; out.push(kolejnosc(1 + Math.floor(g / L))[g % L]);
+    g -= RESZTA.length; out.push(kolejnosc(1 + Math.floor(g / L), L)[g % L]);
   }
   return out;
 }
-const dniZPytaniami = () => PRZYPIETE_DNI + Math.floor(RESZTA.length / NA_DZIEN);
+const dniZPytaniami = () => { const e = ETAPY[ETAPY.length - 1]; return e ? e.n0 - 1 + Math.floor(e.nowe.length / NA_DZIEN) : PRZYPIETE_DNI + Math.floor(RESZTA.length / NA_DZIEN); };
 
 // statystyki
 const PLIK = path.join(DATA, 'stats.json');
